@@ -1,0 +1,358 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,8 +10,8 @@
+         applicationId 'com.netspeed.meter'
+         minSdk 26
+         targetSdk 34
+-        versionCode 1
+-        versionName '1.0.0'
++        versionCode 2
++        versionName '1.1.0'
+     }
+ 
+     buildTypes {
+--- a/app/src/main/java/com/netspeed/meter/Diagnostics.java
++++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+@@ -17,6 +17,7 @@
+ import android.provider.Settings;
+ 
+ import java.text.SimpleDateFormat;
++import java.util.ArrayDeque;
+ import java.util.ArrayList;
+ import java.util.Date;
+ import java.util.List;
+@@ -30,6 +31,34 @@
+ 
+     private Diagnostics() {}
+ 
++    // Recent readings, kept in memory only. Main thread only.
++    private static final int MAX_READINGS = 60;
++    private static final ArrayDeque<String> READINGS = new ArrayDeque<>();
++    private static long countedBytes;
++    private static long allBytes;
++    private static boolean lastBusy;
++    private static String method = "no readings yet";
++
++    static void reading(SpeedSampler.Reading r) {
++        if (r.seconds <= 0) return;
++        method = r.perInterface ? "internet interfaces only" : "Android all-traffic total (fallback)";
++        countedBytes += r.dRx + r.dTx;
++        allBytes += r.dAll;
++        boolean busy = r.dAll >= 10_000 || r.dRx + r.dTx >= 10_000;
++        // Also keep the first quiet second after activity, to show sudden drops.
++        if ((busy || lastBusy) && r.seconds <= 5) {
++            READINGS.addLast(String.format(Locale.US, "%s  %.1fs  down %s  up %s  all-traffic down+up %s",
++                    new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()), r.seconds,
++                    rate(r.rxBps), rate(r.txBps), rate(r.dAll / r.seconds)));
++            if (READINGS.size() > MAX_READINGS) READINGS.removeFirst();
++        }
++        lastBusy = busy;
++    }
++
++    private static String rate(double bytesPerSec) {
++        return Fmt.speed(bytesPerSec, false) + " (" + Fmt.speed(bytesPerSec, true) + ")";
++    }
++
+     static synchronized void record(Context context, String event) {
+         if (context == null || event == null || event.trim().isEmpty()) return;
+         SharedPreferences sp = context.getApplicationContext()
+@@ -99,6 +128,9 @@
+         } else {
+             out.append("present, importance=").append(channel.getImportance()).append('\n');
+         }
++        out.append("ACCESS_NETWORK_STATE: ").append(
++                context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)
++                        == PackageManager.PERMISSION_GRANTED ? "granted" : "not granted").append('\n');
+         out.append("Display over other apps: ").append(
+                 Settings.canDrawOverlays(context) ? "granted" : "not granted").append('\n');
+         PowerManager pm = context.getSystemService(PowerManager.class);
+@@ -117,6 +149,18 @@
+                 && TrafficStats.getMobileTxBytes() != TrafficStats.UNSUPPORTED ? "supported" : "unsupported")
+                 .append("\n\n");
+ 
++        out.append("MEASUREMENT\n");
++        out.append("Counting method: ").append(method).append('\n');
++        out.append("Counted interfaces: ").append(SpeedSampler.describeNetworks(context)).append('\n');
++        out.append("Since app process started: counted ").append(Fmt.size(countedBytes))
++                .append(", Android all-traffic total ").append(Fmt.size(allBytes)).append('\n');
++        out.append("Counted traffic includes local use such as casting or file sharing.\n");
++        out.append("Speed tests report Mbps; 1 MB/s here is about 8.4 Mbps.\n\n");
++        out.append("RECENT SPEED READINGS (latest ").append(MAX_READINGS).append(", idle time skipped)\n");
++        if (READINGS.isEmpty()) out.append("None yet. Start a download with the meter on.\n");
++        for (String line : READINGS) out.append(line).append('\n');
++        out.append('\n');
++
+         out.append("NETSPEED SETTINGS\n");
+         out.append("Meter enabled in settings: ").append(prefs.enabled()).append('\n');
+         out.append("Floating speed enabled in settings: ").append(prefs.overlay()).append('\n');
+--- a/app/src/main/java/com/netspeed/meter/MainActivity.java
++++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
+@@ -60,6 +60,7 @@
+         Diagnostics.record(this, "Main screen opened");
+         usage = Usage.get(this);
+         SpeedService.ensureChannel(this);
++        SpeedSampler.watch(this);
+         setContentView(buildUi());
+         if (prefs.enabled()) {
+             askNotificationPermission();
+@@ -224,7 +225,8 @@
+     }
+ 
+     private void refreshLive() {
+-        SpeedSampler.Reading r = sampler.sample();
++        SpeedSampler.Reading r = SpeedService.latest != null
++                ? SpeedService.latest : sampler.sample();
+         boolean bits = prefs.bits();
+         if (r.supported) {
+             Fmt.Speed d = Fmt.speed(r.rxBps, bits);
+--- a/app/src/main/java/com/netspeed/meter/SpeedSampler.java
++++ b/app/src/main/java/com/netspeed/meter/SpeedSampler.java
+@@ -1,8 +1,22 @@
+ package com.netspeed.meter;
+ 
++import android.content.Context;
++import android.net.ConnectivityManager;
++import android.net.LinkProperties;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.net.NetworkRequest;
+ import android.net.TrafficStats;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
+ import android.os.SystemClock;
+ 
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Map;
++import java.util.Set;
++
+ /** Turns the system byte counters into bytes-per-second readings. */
+ final class SpeedSampler {
+ 
+@@ -14,6 +28,9 @@
+         long dTx;       // bytes uploaded since the previous sample
+         long dMobileRx; // the part of dRx that went over mobile data
+         long dMobileTx;
++        double seconds; // time this sample covers
++        long dAll;      // Android's all-traffic total (down + up) over the same time
++        boolean perInterface;
+     }
+ 
+     private static final long UNSET = -1; // same value as TrafficStats.UNSUPPORTED
+@@ -26,10 +43,83 @@
+     private double lastRxBps;
+     private double lastTxBps;
+ 
++    // Connected internet networks and their interface names. Main thread only.
++    private static final Map<Network, String> NETS = new HashMap<>();
++    private static boolean watching;
++    static Runnable onNetworkChange;
++
++    private final Map<String, long[]> ifaceLast = new HashMap<>();
++
++    static void watch(Context c) {
++        if (watching || Build.VERSION.SDK_INT < 31) return;
++        Context app = c.getApplicationContext();
++        ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
++        // A request excludes VPNs by default, so tunnelled bytes are only counted once.
++        NetworkRequest req = new NetworkRequest.Builder()
++                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build();
++        try {
++            cm.registerNetworkCallback(req, new ConnectivityManager.NetworkCallback() {
++                @Override public void onLinkPropertiesChanged(Network n, LinkProperties lp) {
++                    String name = lp.getInterfaceName();
++                    if (name == null || name.equals(NETS.put(n, name))) return;
++                    Diagnostics.record(app, "Network connected: " + name);
++                    if (onNetworkChange != null) onNetworkChange.run();
++                }
++                @Override public void onLost(Network n) {
++                    String name = NETS.remove(n);
++                    if (name != null) Diagnostics.record(app, "Network lost: " + name);
++                }
++            }, new Handler(Looper.getMainLooper()));
++            watching = true;
++        } catch (RuntimeException ignored) {
++            // fall back to the system totals
++        }
++    }
++
++    /** {down, up} since the last call on internet interfaces, or null if unavailable. */
++    private long[] interfaceDelta() {
++        if (Build.VERSION.SDK_INT < 31 || !watching) return null;
++        // Keep reading disconnected interfaces too, so their last bytes are not lost.
++        Set<String> names = new HashSet<>(ifaceLast.keySet());
++        names.addAll(NETS.values());
++        long dRx = 0, dTx = 0;
++        boolean ok = true;
++        for (String name : names) {
++            long rx = TrafficStats.getRxBytes(name);
++            long tx = TrafficStats.getTxBytes(name);
++            if (rx < 0 || tx < 0) {
++                if (NETS.containsValue(name)) ok = false;
++                continue;
++            }
++            long[] p = ifaceLast.put(name, new long[]{rx, tx});
++            if (p != null && rx >= p[0] && tx >= p[1]) {
++                dRx += rx - p[0];
++                dTx += tx - p[1];
++            }
++        }
++        return ok ? new long[]{dRx, dTx} : null;
++    }
++
++    /** For the diagnostics report, for example "wlan0 (Wi-Fi)". */
++    static String describeNetworks(Context c) {
++        ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
++        StringBuilder out = new StringBuilder();
++        for (Map.Entry<Network, String> e : NETS.entrySet()) {
++            NetworkCapabilities caps = cm.getNetworkCapabilities(e.getKey());
++            String kind = caps == null ? "unknown"
++                    : caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi"
++                    : caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "mobile" : "other";
++            if (out.length() > 0) out.append(", ");
++            out.append(e.getValue()).append(" (").append(kind).append(')');
++        }
++        return out.length() == 0 ? "none" : out.toString();
++    }
++
+     /** Forget the baseline, so the next sample only sets a new starting point. */
+     void reset() {
+         lastRx = lastTx = lastMobileRx = lastMobileTx = UNSET;
+         lastNanos = 0;
++        ifaceLast.clear();
+         lastRxBps = lastTxBps = 0;
+     }
+ 
+@@ -45,21 +135,25 @@
+         long mTx = TrafficStats.getMobileTxBytes();
+         long now = SystemClock.elapsedRealtimeNanos();
+ 
+-        if (lastRx != UNSET) {
+-            double dt = (now - lastNanos) / 1e9;
+-            if (dt < 0.25) {
++        double dt = (now - lastNanos) / 1e9;
++        if (lastRx != UNSET && dt < 0.25) {
+                 // Called again too soon: keep the old baseline and repeat the last speed.
+                 r.rxBps = lastRxBps;
+                 r.txBps = lastTxBps;
+-                return r;
+-            }
+-            long dRx = rx - lastRx;
+-            long dTx = tx - lastTx;
++            return r;
++        }
++        long[] net = interfaceDelta(); // also sets the baseline on the first call
++        if (lastRx != UNSET) {
++            long dRx = net != null ? net[0] : rx - lastRx;
++            long dTx = net != null ? net[1] : tx - lastTx;
++            r.seconds = dt;
++            r.perInterface = net != null;
++            r.dAll = Math.max(0, rx - lastRx) + Math.max(0, tx - lastTx);
+             if (dRx >= 0 && dTx >= 0) { // a negative step means the counters were reset
+                 r.dRx = dRx;
+                 r.dTx = dTx;
+-                if (lastMobileRx != UNSET && mRx >= lastMobileRx) r.dMobileRx = mRx - lastMobileRx;
+-                if (lastMobileTx != UNSET && mTx >= lastMobileTx) r.dMobileTx = mTx - lastMobileTx;
++                if (lastMobileRx != UNSET && mRx >= lastMobileRx) r.dMobileRx = Math.min(mRx - lastMobileRx, dRx);
++                if (lastMobileTx != UNSET && mTx >= lastMobileTx) r.dMobileTx = Math.min(mTx - lastMobileTx, dTx);
+                 if (dt <= 5.0) {
+                     // Long gaps (screen was off) still count as data used, but a speed
+                     // averaged over minutes would be misleading, so it stays at zero.
+--- a/app/src/main/java/com/netspeed/meter/SpeedService.java
++++ b/app/src/main/java/com/netspeed/meter/SpeedService.java
+@@ -43,6 +43,9 @@
+     private PendingIntent openPi;
+     private PendingIntent stopPi;
+ 
++    /** The reading the status bar shows, shared with the main screen. */
++    static SpeedSampler.Reading latest;
++
+     private boolean running;
+     private boolean screenOn = true;
+     private String lastKey = "";
+@@ -69,7 +72,8 @@
+             if (Intent.ACTION_SCREEN_OFF.equals(a)) {
+                 screenOn = false;
+                 handler.removeCallbacks(tick);
+-                usage.save();
++                record();
++                latest = null;
+             } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
+                 screenOn = true;
+                 handler.removeCallbacks(tick);
+@@ -97,6 +101,8 @@
+         overlay = new Overlay(this, prefs);
+         nm = getSystemService(NotificationManager.class);
+         ensureChannel(this);
++        SpeedSampler.watch(this);
++        SpeedSampler.onNetworkChange = () -> { if (running && !screenOn) record(); };
+         curTitle = getString(R.string.measuring);
+ 
+         int piFlags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+@@ -127,6 +133,7 @@
+         if (ACTION_REFRESH.equals(action)) lastKey = ""; // force a fresh notification
+         if (!running) {
+             running = true;
++            Diagnostics.record(this, "Meter started");
+             screenOn = isInteractive();
+             sampler.reset();
+         }
+@@ -137,6 +144,7 @@
+     }
+ 
+     @Override public void onDestroy() {
++        if (running) Diagnostics.record(this, "Meter stopped");
+         running = false;
+         handler.removeCallbacksAndMessages(null);
+         try {
+@@ -145,7 +153,9 @@
+             // not registered
+         }
+         overlay.hide();
+-        usage.save();
++        record();
++        latest = null;
++        SpeedSampler.onNetworkChange = null;
+         stopForeground(Service.STOP_FOREGROUND_REMOVE);
+         nm.cancel(NOTIF_ID);
+         super.onDestroy();
+@@ -153,6 +163,23 @@
+ 
+     @Override public IBinder onBind(Intent intent) { return null; }
+ 
++    /** Counts a sample toward today's total and notes it for diagnostics. */
++    private void apply(SpeedSampler.Reading r) {
++        usage.add(r.dRx, r.dTx, r.dMobileRx, r.dMobileTx);
++        Diagnostics.reading(r);
++        if (r.seconds > 5 && r.dRx + r.dTx >= 1_000_000) {
++            Diagnostics.record(this, "Counted after a " + Math.round(r.seconds) + " s pause: down "
++                    + Fmt.size(r.dRx) + ", up " + Fmt.size(r.dTx));
++        }
++    }
++
++    /** Adds the traffic since the last sample to today's total and saves it. */
++    private void record() {
++        SpeedSampler.Reading r = sampler.sample();
++        if (r.supported) apply(r);
++        usage.save();
++    }
++
+     private boolean isInteractive() {
+         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+         return pm == null || pm.isInteractive();
+@@ -179,6 +206,7 @@
+ 
+     private void onTick() {
+         SpeedSampler.Reading r = sampler.sample();
++        latest = r;
+         if (!r.supported) {
+             curNum = "?";
+             curTiny = "";
+@@ -188,7 +216,7 @@
+ 
+-        usage.add(r.dRx, r.dTx, r.dMobileRx, r.dMobileTx);
++        apply(r);
+ 
+         boolean bits = prefs.bits();
+         Fmt.Speed down = Fmt.speed(r.rxBps, bits);
