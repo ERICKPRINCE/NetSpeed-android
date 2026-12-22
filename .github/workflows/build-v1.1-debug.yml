@@ -48,6 +48,7 @@ jobs:
           gradle.write_text(source, encoding="utf-8")
           PY
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.1/NetSpeed-v1.1.patch
+          find extracted/NetSpeed -type f -name '*.orig' -delete
           mkdir -p extracted/NetSpeed/.github/workflows
           cp project-overlay/v1.1/README.md extracted/NetSpeed/README.md
           cp project-overlay/v1.1/android.yml extracted/NetSpeed/.github/workflows/android.yml
