@@ -3,7 +3,7 @@ name: Build NetSpeed v1.1 debug APK
 on:
   push:
     branches:
-      - codex/netspeed-v1.1
+      - main
   workflow_dispatch:
 
 permissions:
