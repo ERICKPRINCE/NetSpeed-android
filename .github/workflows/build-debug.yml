@@ -29,12 +29,14 @@ jobs:
       - name: Install Android platform and build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Extract project and apply diagnostics
+      - name: Extract project and add diagnostics
         run: |
           set -euo pipefail
           unzip -q NetSpeed-android-project.zip -d extracted
           test -f extracted/NetSpeed/gradlew
-          patch -d extracted/NetSpeed -p1 < project-overlay/NetSpeed/netspeed-diagnostics.patch
+          mkdir -p extracted/NetSpeed/app/src/main/java/com/netspeed/meter
+          cp project-overlay/NetSpeed/app/src/main/java/com/netspeed/meter/Diagnostics.java extracted/NetSpeed/app/src/main/java/com/netspeed/meter/Diagnostics.java
+          python3 project-overlay/apply_diagnostics.py extracted/NetSpeed
           chmod +x extracted/NetSpeed/gradlew
 
       - name: Build debug APK
