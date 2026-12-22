@@ -55,7 +55,7 @@ jobs:
           if start < 0 or end < 0:
               raise SystemExit("Could not locate the old embedded release-signing configuration")
           source = source[:start] + source[end:]
-          source = source.replace("            signingConfig signingConfigs.release\\n", "")
+          source = source.replace("            signingConfig signingConfigs.release" + chr(10), "")
           gradle.write_text(source, encoding="utf-8")
 
           (root / "README.md").write_text(textwrap.dedent("""\\
