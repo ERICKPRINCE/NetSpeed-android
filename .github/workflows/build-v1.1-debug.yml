@@ -52,12 +52,13 @@ jobs:
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.4/NetSpeed-v1.4.patch
           find extracted/NetSpeed -type f -name '*.orig' -delete
           mkdir -p extracted/NetSpeed/.github/workflows
+          cp project-overlay/v1.1/android.yml extracted/NetSpeed/.github/workflows/android.yml
+          cp project-overlay/v1.1/build-apk.yml extracted/NetSpeed/.github/workflows/build-apk.yml
           cp project-overlay/v1.4/README.md extracted/NetSpeed/README.md
           sed -i '1{/^\\$/d;}' extracted/NetSpeed/README.md
-          sed -i '1{/^\\$/d;}' extracted/NetSpeed/.github/workflows/android.yml
           chmod +x extracted/NetSpeed/gradlew
           grep -q "versionName '1.4.0'" extracted/NetSpeed/app/build.gradle
-          ! grep -R -qE 'netspeed\\.keystore|storePassword|keyPassword' extracted/NetSpeed/app/build.gradle
+          ! grep -qE 'netspeed[.]keystore|storePassword|keyPassword' extracted/NetSpeed/app/build.gradle
       - name: Build debug APK
         working-directory: extracted/NetSpeed
         run: ./gradlew --no-daemon --stacktrace clean assembleDebug
