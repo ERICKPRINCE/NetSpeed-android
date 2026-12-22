@@ -15,7 +15,7 @@ new file mode 100644
 index 0000000..3158e8d
 --- /dev/null
 +++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,176 @@
 +package com.netspeed.meter;
 +
 +import android.Manifest;
@@ -135,9 +135,8 @@ index 0000000..3158e8d
 +                && TrafficStats.getMobileTxBytes() != TrafficStats.UNSUPPORTED ? "supported" : "unsupported")
 +                .append("\n\n");
 +
-+        out.append("NETSPEED SETTINGS / RUNTIME\n");
++        out.append("NETSPEED SETTINGS\n");
 +        out.append("Meter enabled in settings: ").append(prefs.enabled()).append('\n');
-+        out.append("Speed service active in this process: ").append(SpeedService.isActive()).append('\n');
 +        out.append("Floating speed enabled in settings: ").append(prefs.overlay()).append('\n');
 +        out.append("Overlay permission: ").append(Settings.canDrawOverlays(context)).append('\n');
 +        out.append("Overlay position locked: ").append(prefs.lock()).append('\n');
@@ -273,11 +272,10 @@ index f04c576..2b0a3b9 100644
              // The system refused a start while we are not in the foreground; harmless.
          }
      }
-@@ -332,6 +343,47 @@ public class MainActivity extends Activity {
+@@ -332,6 +343,41 @@ public class MainActivity extends Activity {
                  .show();
      }
  
-+
 +    private void showDiagnostics() {
 +        final String report = Diagnostics.buildReport(this, prefs, usage);
 +        TextView body = Ui.text(this, report, 12, Ui.TEXT, false);
@@ -321,4 +319,3 @@ index f04c576..2b0a3b9 100644
      /** Starts the first intent that some installed app can handle. */
      private void safeStart(Intent... options) {
          for (Intent i : options) {
-@@ -1,0 +1 @@
