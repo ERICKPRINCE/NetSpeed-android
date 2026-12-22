@@ -1,0 +1,36 @@
+name: Inspect NetSpeed Android project
+
+on:
+  push:
+    branches:
+      - codex/netspeed-diagnostics
+    paths:
+      - ".github/workflows/inspect-project.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Extract submitted Android project
+        run: |
+          set -euo pipefail
+          unzip -q NetSpeed-android-project.zip -d extracted
+          echo "=== Project files ==="
+          find extracted -maxdepth 7 -type f -not -path '*/.git/*' | sort
+          echo "=== Gradle project files ==="
+          find extracted -type f \( -name 'settings.gradle' -o -name 'settings.gradle.kts' -o -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'gradle.properties' -o -name 'AndroidManifest.xml' \) -print
+
+      - name: Upload extracted source for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: netspeed-source
+          path: extracted/
+          if-no-files-found: error
+          retention-days: 3
