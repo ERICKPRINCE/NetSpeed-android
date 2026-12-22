@@ -2,28 +2,32 @@
 
 NetSpeed is a lightweight Android network-speed monitor.
 
-## Working branch
+## Current version
 
-The project is maintained on the `main` branch. Updated source snapshots are integrated into the build pipeline, and GitHub Actions creates a debug APK for each main-branch update.
+Version 1.4.0 (version code 5). The project is maintained directly on the `main` branch.
 
 ## Features
 
 - Live download and upload speed in the foreground notification.
-- Optional floating speed indicator, including a top-right pinned mode.
-- Adjustable horizontal offset for the pinned indicator.
+- Optional floating speed indicator with top-right pinned mode.
+- Horizontal and vertical position adjustment for the pinned indicator.
+- Position compensation for selected additional system icons (mute/vibrate, Do Not Disturb, alarm, Bluetooth, VPN).
+- Wallpaper-aware pinned text colour and outline.
 - 60-second speed graph and daily traffic totals.
-- Local diagnostics export for troubleshooting.
+- Local diagnostics export with pin position and extra-icon information.
 - No INTERNET permission and no third-party libraries.
 
 ## Build
 
-The main-branch GitHub Actions workflow builds the complete project with JDK 17 and Android SDK Platform 35. The generated artifact contains the debug APK, checksum, and complete Android Studio source.
+The main-branch GitHub Actions workflow builds a debug APK with JDK 17 and Android SDK Platform 35. The generated artifact contains the debug APK, checksum, and complete Android Studio source.
 
 For local builds, extract the complete source artifact and run:
 
 ```bash
 ./gradlew assembleDebug
 ```
+
+Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Signing safety
 

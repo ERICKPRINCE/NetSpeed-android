@@ -1,4 +1,4 @@
-name: Build NetSpeed v1.2 debug APK
+name: Build NetSpeed v1.4 debug APK
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
         uses: android-actions/setup-android@v4
       - name: Install Android platform and build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Recreate project with v1.2 updates
+      - name: Recreate project with v1.4 updates
         run: |
           set -euo pipefail
           unzip -q NetSpeed-android-project.zip -d extracted
@@ -49,13 +49,15 @@ jobs:
           PY
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.1/NetSpeed-v1.1.patch
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.2/NetSpeed-v1.2.patch
+          patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.4/NetSpeed-v1.4.patch
           find extracted/NetSpeed -type f -name '*.orig' -delete
           mkdir -p extracted/NetSpeed/.github/workflows
-          cp project-overlay/v1.2/README.md extracted/NetSpeed/README.md
-          cp project-overlay/v1.1/android.yml extracted/NetSpeed/.github/workflows/android.yml
-          cp project-overlay/v1.1/build-apk.yml extracted/NetSpeed/.github/workflows/build-apk.yml
+          cp project-overlay/v1.4/README.md extracted/NetSpeed/README.md
+          sed -i '1{/^\\$/d;}' extracted/NetSpeed/README.md
+          sed -i '1{/^\\$/d;}' extracted/NetSpeed/.github/workflows/android.yml
           chmod +x extracted/NetSpeed/gradlew
-          grep -q "versionName '1.2.0'" extracted/NetSpeed/app/build.gradle
+          grep -q "versionName '1.4.0'" extracted/NetSpeed/app/build.gradle
+          ! grep -R -qE 'netspeed\\.keystore|storePassword|keyPassword' extracted/NetSpeed/app/build.gradle
       - name: Build debug APK
         working-directory: extracted/NetSpeed
         run: ./gradlew --no-daemon --stacktrace clean assembleDebug
@@ -63,15 +65,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-v1.2-debug.apk
-          sha256sum dist/NetSpeed-v1.2-debug.apk | tee dist/SHA256SUMS.txt
-          (cd extracted && zip -qr ../dist/NetSpeed-v1.2-Android-Source.zip NetSpeed -x 'NetSpeed/.gradle/*' 'NetSpeed/app/build/*' 'NetSpeed/app/netspeed.keystore' 'NetSpeed/**/*.orig')
-          unzip -l dist/NetSpeed-v1.2-Android-Source.zip | grep -E 'SpeedSampler.java|Overlay.java|Prefs.java|gradlew'
+          cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-v1.4-debug.apk
+          sha256sum dist/NetSpeed-v1.4-debug.apk | tee dist/SHA256SUMS.txt
+          (cd extracted && zip -qr ../dist/NetSpeed-v1.4-Android-Source.zip NetSpeed -x 'NetSpeed/.gradle/*' 'NetSpeed/app/build/*' 'NetSpeed/app/netspeed.keystore' 'NetSpeed/**/*.orig')
+          unzip -l dist/NetSpeed-v1.4-Android-Source.zip | grep -E 'SpeedSampler.java|Overlay.java|Prefs.java|gradlew'
           ls -lh dist/
       - name: Upload APK and source
         uses: actions/upload-artifact@v4
         with:
-          name: NetSpeed-v1.2-debug-and-source
+          name: NetSpeed-v1.4-debug-and-source
           path: dist/
           if-no-files-found: error
           retention-days: 14
