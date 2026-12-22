@@ -1,4 +1,4 @@
-name: Build NetSpeed debug APK
+name: Build NetSpeed debug APK and source
 
 on:
   push:
@@ -39,22 +39,126 @@ jobs:
           python3 project-overlay/apply_diagnostics.py extracted/NetSpeed
           chmod +x extracted/NetSpeed/gradlew
 
+      - name: Remove exposed signing key and make release signing user-managed
+        run: |
+          set -euo pipefail
+          rm -f extracted/NetSpeed/app/netspeed.keystore
+          python3 - <<'PY'
+          from pathlib import Path
+          import textwrap
+
+          root = Path("extracted/NetSpeed")
+          gradle = root / "app/build.gradle"
+          source = gradle.read_text(encoding="utf-8")
+          start = source.find("    // A fixed key checked in with the project")
+          end = source.find("    buildTypes {", start)
+          if start < 0 or end < 0:
+              raise SystemExit("Could not locate the old embedded release-signing configuration")
+          source = source[:start] + source[end:]
+          source = source.replace("            signingConfig signingConfigs.release\\n", "")
+          gradle.write_text(source, encoding="utf-8")
+
+          (root / "README.md").write_text(textwrap.dedent("""\\
+          # NetSpeed
+
+          NetSpeed is a lightweight Android network-speed monitor. It displays download and upload speed in the status-bar notification, provides an optional floating speed readout, shows a 60-second graph, and tracks measured daily traffic while the meter is running.
+
+          ## Features
+
+          - Live download and upload speed readout.
+          - Persistent status-bar notification with selectable download, upload, or total icon mode.
+          - Optional draggable floating speed pill.
+          - Bytes/second or bits/second display.
+          - 60-second live graph.
+          - Today's total and mobile traffic counters (while the meter is enabled).
+          - Start-on-boot option.
+          - On-device diagnostics report with share and copy actions.
+          - No INTERNET permission and no third-party libraries.
+
+          ## Build
+
+          Requirements: Android Studio or JDK 17 plus Android SDK Platform 35 and Build Tools 35.0.0.
+
+          From this directory, run: ./gradlew assembleDebug
+
+          Debug APK: app/build/outputs/apk/debug/app-debug.apk.
+
+          The included GitHub Actions workflow also builds a debug APK on pushes to the default branch or when manually dispatched.
+
+          ## Release signing
+
+          The previous repository contained a release keystore and its password. That key is considered compromised and has deliberately been removed from this source package. Debug builds use the standard Android debug key. Before producing a distributable release, create a new private signing key, keep it outside source control, and configure signing through local Gradle properties or GitHub Actions secrets.
+
+          ## Diagnostics
+
+          Open NetSpeed and tap Diagnostics & export. The report includes app/build information, device and Android version, permission and battery status, active network transport, traffic-counter support, meter settings, today's measured totals, and a short local event history. It is generated locally and is only shared or copied after the user taps the relevant action. It intentionally omits network addresses and Wi-Fi names.
+
+          ## Notes
+
+          - Minimum Android version: 8.0 (API 26).
+          - Target Android version: 14 (API 34).
+          - Traffic figures use Android TrafficStats counters and represent device-wide traffic, not per-app traffic.
+          - Daily usage is accumulated only while the meter is enabled.
+          - Some manufacturers may require battery/background activity exemptions for reliable long-running operation.
+          """))
+
+          workflow = textwrap.dedent("""\\
+          name: Build NetSpeed Android app
+
+          on:
+            push:
+              branches: [ main, master ]
+            workflow_dispatch:
+
+          permissions:
+            contents: read
+
+          jobs:
+            build:
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v7
+                - uses: actions/setup-java@v6
+                  with:
+                    distribution: temurin
+                    java-version: '17'
+                - uses: android-actions/setup-android@v4
+                - name: Install Android SDK
+                  run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+                - name: Build debug APK
+                  run: |
+                    chmod +x ./gradlew
+                    ./gradlew --no-daemon clean assembleDebug
+                - name: Upload debug APK
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: NetSpeed-debug-apk
+                    path: app/build/outputs/apk/debug/app-debug.apk
+                    if-no-files-found: error
+                    retention-days: 14
+          """)
+          workflow_dir = root / ".github/workflows"
+          workflow_dir.mkdir(parents=True, exist_ok=True)
+          (workflow_dir / "android.yml").write_text(workflow, encoding="utf-8")
+          PY
+
       - name: Build debug APK
         working-directory: extracted/NetSpeed
         run: ./gradlew --no-daemon --stacktrace clean assembleDebug
 
-      - name: Stage APK and checksum
+      - name: Package complete updated source
         run: |
           set -euo pipefail
           mkdir -p dist
           cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-debug.apk
           sha256sum dist/NetSpeed-debug.apk | tee dist/SHA256SUMS.txt
+          (cd extracted && zip -qr ../dist/NetSpeed-Android-Source.zip NetSpeed)
           ls -lh dist/
 
-      - name: Upload debug APK
+      - name: Upload APK and complete source
         uses: actions/upload-artifact@v4
         with:
-          name: NetSpeed-debug-apk
+          name: NetSpeed-updated-source-and-apk
           path: dist/
           if-no-files-found: error
           retention-days: 14
