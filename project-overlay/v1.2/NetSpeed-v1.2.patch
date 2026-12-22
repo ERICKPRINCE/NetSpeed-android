@@ -1,0 +1,212 @@
+diff --git a/app/build.gradle b/app/build.gradle
+index 1a41158..9441eb5 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,8 +10,8 @@ android {
+         applicationId 'com.netspeed.meter'
+         minSdk 26
+         targetSdk 34
+-        versionCode 2
+-        versionName '1.1.0'
++        versionCode 3
++        versionName '1.2.0'
+     }
+ 
+     buildTypes {
+diff --git a/app/src/main/java/com/netspeed/meter/Diagnostics.java b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+index d26a6bf..19eab49 100644
+--- a/app/src/main/java/com/netspeed/meter/Diagnostics.java
++++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+@@ -166,6 +166,8 @@ final class Diagnostics {
+         out.append("Floating speed enabled in settings: ").append(prefs.overlay()).append('\n');
+         out.append("Overlay permission: ").append(Settings.canDrawOverlays(context)).append('\n');
+         out.append("Overlay position locked: ").append(prefs.lock()).append('\n');
++        out.append("Pinned to top right: ").append(prefs.pin()).append(", offset ")
++                .append(prefs.pinOffset()).append(" dp\n");
+         out.append("Start on boot: ").append(prefs.boot()).append('\n');
+         out.append("Units: ").append(prefs.bits() ? "bits/s" : "bytes/s").append('\n');
+         String[] modes = {"download", "upload", "total"};
+diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/main/java/com/netspeed/meter/MainActivity.java
+index eeea3cd..e21bc87 100644
+--- a/app/src/main/java/com/netspeed/meter/MainActivity.java
++++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
+@@ -50,6 +50,9 @@ public class MainActivity extends Activity {
+     private Ui.Toggle meter;
+     private Ui.Toggle overlay;
+     private Ui.Toggle lock;
++    private Ui.Toggle pin;
++    private TextView moveLeft;
++    private TextView moveRight;
+     private Ui.Toggle boot;
+     private boolean syncing;      // true while we set switches from code
+     private boolean wantOverlay;  // waiting for the "display over other apps" permission
+@@ -153,6 +156,19 @@ public class MainActivity extends Activity {
+                     pokeService();
+                 });
+         Ui.add(ind, lock.row, 14);
++        pin = Ui.toggle(this, "Pin to top right", "In the status bar, left of network and battery",
++                (b, on) -> {
++                    if (syncing) return;
++                    prefs.setPin(on);
++                    Diagnostics.record(this, on ? "Pinned readout on" : "Pinned readout off");
++                    pokeService();
++                    syncUi();
++                });
++        Ui.add(ind, pin.row, 14);
++        moveLeft = Ui.button(this, "Move pinned speed left", v -> move(8));
++        Ui.add(ind, moveLeft, 10);
++        moveRight = Ui.button(this, "Move pinned speed right", v -> move(-8));
++        Ui.add(ind, moveRight, 10);
+         boot = Ui.toggle(this, "Start on boot", "Bring the meter back after a restart",
+                 (b, on) -> {
+                     if (syncing) return;
+@@ -218,7 +234,13 @@ public class MainActivity extends Activity {
+         lock.sw.setChecked(prefs.lock());
+         boot.sw.setChecked(prefs.boot());
+         overlay.setActive(on);
+-        lock.setActive(on && overlay.sw.isChecked());
++        boolean floating = on && overlay.sw.isChecked();
++        pin.sw.setChecked(prefs.pin());
++        pin.setActive(floating);
++        lock.setActive(floating && !prefs.pin());
++        int shown = floating && prefs.pin() ? View.VISIBLE : View.GONE;
++        moveLeft.setVisibility(shown);
++        moveRight.setVisibility(shown);
+         boot.setActive(true);
+         syncing = false;
+         warning.setVisibility(on && notificationsBlocked() ? View.VISIBLE : View.GONE);
+@@ -306,6 +328,12 @@ public class MainActivity extends Activity {
+     }
+ 
+     /** Tells a running meter to re-read its settings. */
++    /** Shifts the pinned readout; a larger offset is further from the right edge. */
++    private void move(int dp) {
++        prefs.setPinOffset(Math.max(0, Math.min(300, prefs.pinOffset() + dp)));
++        pokeService();
++    }
++
+     private void pokeService() {
+         if (prefs.enabled()) sendToService(SpeedService.ACTION_REFRESH);
+     }
+diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/java/com/netspeed/meter/Overlay.java
+index 293fecf..8c4b33b 100644
+--- a/app/src/main/java/com/netspeed/meter/Overlay.java
++++ b/app/src/main/java/com/netspeed/meter/Overlay.java
+@@ -6,6 +6,7 @@ import android.graphics.Color;
+ import android.graphics.PixelFormat;
+ import android.graphics.Typeface;
+ import android.graphics.drawable.GradientDrawable;
++import android.os.Build;
+ import android.provider.Settings;
+ import android.util.DisplayMetrics;
+ import android.util.TypedValue;
+@@ -68,6 +69,24 @@ final class Overlay {
+         lp.x = prefs.overlayX() >= 0 ? prefs.overlayX() : (int) (dm.widthPixels * 0.30f);
+         lp.y = Math.max(0, prefs.overlayY());
+ 
++        if (prefs.pin()) {
++            // Android draws this beneath the status bar, so it shows where no system icon is.
++            tv.setPadding((int) (4 * d), 0, (int) (4 * d), 0);
++            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
++            lp.gravity = Gravity.TOP | Gravity.END;
++            lp.x = (int) (prefs.pinOffset() * d);
++            int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
++            int bar = id > 0 ? ctx.getResources().getDimensionPixelSize(id) : (int) (24 * d);
++            lp.y = Math.max(0, (bar - (int) (16 * d)) / 2);
++            lp.alpha = 0.8f; // Android 12+ blocks touches passing through more opaque overlays
++            if (Build.VERSION.SDK_INT >= 28) {
++                lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
++                        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
++                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
++            }
++            if (Build.VERSION.SDK_INT >= 30) lp.setFitInsetsTypes(0);
++        }
++
+         tv.setOnTouchListener(new View.OnTouchListener() {
+             private int startX;
+             private int startY;
+@@ -111,8 +130,8 @@ final class Overlay {
+         }
+     }
+ 
+-    void update(String text) {
+-        if (view != null) view.setText(text);
++    void update(String full, String compact) {
++        if (view != null) view.setText(prefs.pin() ? compact : full);
+     }
+ 
+     /** Re-applies the "lock position" setting (locked = touches pass through). */
+diff --git a/app/src/main/java/com/netspeed/meter/Prefs.java b/app/src/main/java/com/netspeed/meter/Prefs.java
+index a6b3ac8..95589b3 100644
+--- a/app/src/main/java/com/netspeed/meter/Prefs.java
++++ b/app/src/main/java/com/netspeed/meter/Prefs.java
+@@ -28,6 +28,12 @@ final class Prefs {
+     boolean lock() { return sp.getBoolean("lock", false); }
+     void setLock(boolean v) { sp.edit().putBoolean("lock", v).apply(); }
+ 
++    /** Keep the floating readout in the status bar, this many dp from the right edge. */
++    boolean pin() { return sp.getBoolean("pin", false); }
++    void setPin(boolean v) { sp.edit().putBoolean("pin", v).apply(); }
++    int pinOffset() { return sp.getInt("pinx", 110); }
++    void setPinOffset(int v) { sp.edit().putInt("pinx", v).apply(); }
++
+     /** true = show bits per second, false = bytes per second. */
+     boolean bits() { return sp.getBoolean("bits", false); }
+     void setBits(boolean v) { sp.edit().putBoolean("bits", v).apply(); }
+diff --git a/app/src/main/java/com/netspeed/meter/SpeedService.java b/app/src/main/java/com/netspeed/meter/SpeedService.java
+index 43f33a2..c999b57 100644
+--- a/app/src/main/java/com/netspeed/meter/SpeedService.java
++++ b/app/src/main/java/com/netspeed/meter/SpeedService.java
+@@ -56,6 +56,7 @@ public class SpeedService extends Service {
+     private String curTiny = "K";
+     private String curTitle = "";
+     private String curText = "";
++    private String curShort = "\u2026"; // one value, for the narrow pinned readout
+ 
+     private final Runnable tick = new Runnable() {
+         @Override public void run() {
+@@ -196,9 +197,9 @@ public class SpeedService extends Service {
+ 
+     private void syncOverlay() {
+         if (prefs.overlay() && Settings.canDrawOverlays(this)) {
++            overlay.hide(); // re-create so a new position or mode takes effect
+             overlay.show();
+-            overlay.applyLock();
+-            overlay.update(curTitle);
++            overlay.update(curTitle, curShort);
+         } else {
+             overlay.hide();
+         }
+@@ -210,6 +211,7 @@ public class SpeedService {
+         if (!r.supported) {
+             curNum = "?";
+             curTiny = "";
++            curShort = "?";
+             curTitle = getString(R.string.unsupported);
+             curText = "";
+             publish();
+@@ -234,6 +236,7 @@ public class SpeedService {
+         }
+         curNum = shown.num;
+         curTiny = shown.tiny;
++        curShort = shown.toString();
+         curTitle = "\u2193 " + down + "   \u2191 " + up;
+         long[] u = usage.today();
+         curText = getString(R.string.today_fmt, Fmt.size(u[0] + u[1]), Fmt.size(u[2] + u[3]));
+@@ -256,12 +259,14 @@ public class SpeedService {
+         } catch (RuntimeException e) {
+             lastKey = ""; // try again on the next tick
+         }
+-        overlay.update(curTitle);
++        overlay.update(curTitle, curShort);
+     }
+ 
+     private Notification build() {
++        // Pinned: the speed is on the right, so leave the left icon blank.
++        boolean moved = prefs.pin() && overlay != null && overlay.isShown();
+         Notification.Builder b = new Notification.Builder(this, CHANNEL)
+-                .setSmallIcon(iconRenderer.render(curNum, curTiny))
++                .setSmallIcon(iconRenderer.render(moved ? "" : curNum, moved ? "" : curTiny))
+                 .setContentTitle(curTitle)
+                 .setContentText(curText)
+                 .setContentIntent(openPi)
