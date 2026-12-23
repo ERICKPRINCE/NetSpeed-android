@@ -1,33 +1,30 @@
 # NetSpeed Android
 
-NetSpeed is a lightweight Android network-speed monitor.
+NetSpeed is a lightweight Android network-speed monitor. The project is maintained directly on the main branch.
 
 ## Current version
 
-Version 1.4.0 (version code 5). The project is maintained directly on the `main` branch.
+Version 1.5.0 (version code 6).
 
 ## Features
 
 - Live download and upload speed in the foreground notification.
 - Optional floating speed indicator with top-right pinned mode.
+- Real status-bar icon position tracking through an optional, user-enabled Accessibility Service.
 - Horizontal and vertical position adjustment for the pinned indicator.
-- Position compensation for selected additional system icons (mute/vibrate, Do Not Disturb, alarm, Bluetooth, VPN).
-- Wallpaper-aware pinned text colour and outline.
-- 60-second speed graph and daily traffic totals.
-- Local diagnostics export with pin position and extra-icon information.
+- Wallpaper-aware pinned text colour and spacing compensation for selected system icons.
+- 60-second speed graph, daily traffic totals, and local diagnostics export.
 - No INTERNET permission and no third-party libraries.
 
 ## Build
 
-The main-branch GitHub Actions workflow builds a debug APK with JDK 17 and Android SDK Platform 35. The generated artifact contains the debug APK, checksum, and complete Android Studio source.
+The main-branch GitHub Actions workflow builds a debug APK with JDK 17 and Android SDK Platform 35. The artifact contains the debug APK, checksum, and complete Android Studio source.
 
-For local builds, extract the complete source artifact and run:
+For local builds, extract the complete source artifact and run: ./gradlew assembleDebug
 
-```bash
-./gradlew assembleDebug
-```
+## Accessibility and privacy
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`.
+The optional Accessibility Service is off by default and must be enabled manually in Android Settings. It inspects only System UI status-bar window structure to locate icon bounds and view identifiers. It does not collect screen text and does not transmit screen content.
 
 ## Signing safety
 

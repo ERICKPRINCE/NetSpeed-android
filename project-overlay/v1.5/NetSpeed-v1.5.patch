@@ -1,0 +1,240 @@
+diff --git a/app/build.gradle b/app/build.gradle
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -10,8 +10,8 @@
+         applicationId 'com.netspeed.meter'
+         minSdk 26
+         targetSdk 34
+-        versionCode 5
+-        versionName '1.4.0'
++        versionCode 6
++        versionName '1.5.0'
+     }
+
+     buildTypes {
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -45,5 +45,17 @@
+                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+             </intent-filter>
+         </receiver>
++        <service
++            android:name=".StatusBarService"
++            android:exported="true"
++            android:label="NetSpeed icon tracking"
++            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
++            <intent-filter>
++                <action android:name="android.accessibilityservice.AccessibilityService" />
++            </intent-filter>
++            <meta-data
++                android:name="android.accessibilityservice"
++                android:resource="@xml/status_bar_service" />
++        </service>
+     </application>
+ </manifest>
+diff --git a/app/src/main/java/com/netspeed/meter/Diagnostics.java b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+--- a/app/src/main/java/com/netspeed/meter/Diagnostics.java
++++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+@@ -168,6 +168,10 @@
+         out.append("Overlay position locked: ").append(prefs.lock()).append('\n');
+         out.append("Pinned to top right: ").append(prefs.pin()).append(", offset ")
+                 .append(prefs.pinOffset()).append(" dp, down ").append(prefs.pinDrop()).append(" dp, extra icons: ").append(Overlay.extraIcons(context)).append('\n');
++        out.append("Icon tracking: ").append(StatusBarService.connected ? "on" : "off")
++                .append(", icon box: ")
++                .append(StatusBarService.icons == null ? "not found" : StatusBarService.icons.toShortString())
++                .append('\n').append(StatusBarService.seen);
+         out.append("Start on boot: ").append(prefs.boot()).append('\n');
+         out.append("Units: ").append(prefs.bits() ? "bits/s" : "bytes/s").append('\n');
+         String[] modes = {"download", "upload", "total"};
+diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/main/java/com/netspeed/meter/MainActivity.java
+--- a/app/src/main/java/com/netspeed/meter/MainActivity.java
++++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
+@@ -55,6 +55,7 @@
+     private TextView moveRight;
+     private TextView moveUp;
+     private TextView moveDown;
++    private TextView exact;
+     private Ui.Toggle boot;
+     private boolean syncing;      // true while we set switches from code
+     private boolean wantOverlay;  // waiting for the "display over other apps" permission
+@@ -175,6 +176,14 @@
+         Ui.add(ind, moveUp, 10);
+         moveDown = Ui.button(this, "Move pinned speed down", v -> drop(1));
+         Ui.add(ind, moveDown, 10);
++        exact = Ui.button(this, "Follow real status icons", v -> new android.app.AlertDialog.Builder(this)
++                .setTitle("Accessibility access")
++                .setMessage("This permission lets an app read the screen. NetSpeed uses it to find the status bar icons. Turn on NetSpeed icon tracking under Installed apps. If it is greyed out, open App info for NetSpeed, tap the three dots, then Allow restricted settings.")
++                .setNegativeButton("Cancel", null)
++                .setPositiveButton("Open settings", (dialog, which) -> startActivity(
++                        new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
++                .show());
++        Ui.add(ind, exact, 10);
+         boot = Ui.toggle(this, "Start on boot", "Bring the meter back after a restart",
+                 (b, on) -> {
+                     if (syncing) return;
+@@ -249,6 +258,8 @@
+         moveRight.setVisibility(shown);
+         moveUp.setVisibility(shown);
+         moveDown.setVisibility(shown);
++        exact.setVisibility(shown);
++        exact.setText(StatusBarService.connected ? "Real icon tracking: on" : "Follow real status icons");
+         boot.setActive(true);
+         syncing = false;
+         warning.setVisibility(on && notificationsBlocked() ? View.VISIBLE : View.GONE);
+diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/java/com/netspeed/meter/Overlay.java
+--- a/app/src/main/java/com/netspeed/meter/Overlay.java
++++ b/app/src/main/java/com/netspeed/meter/Overlay.java
+@@ -90,11 +90,10 @@
+             tv.setGravity(Gravity.CENTER_VERTICAL);
+             lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+             lp.gravity = Gravity.TOP | Gravity.END;
+-            lp.x = pinX(d);
+             int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+             int bar = id > 0 ? ctx.getResources().getDimensionPixelSize(id) : (int) (24 * d);
+             lp.height = bar; // centred in the status bar, then nudged onto the icon row
+-            lp.y = (int) (prefs.pinDrop() * d);
++            place(d);
+             tint(tv);
+             lp.alpha = 0.8f; // Android 12+ blocks touches passing through more opaque overlays
+             if (Build.VERSION.SDK_INT >= 28) {
+@@ -167,17 +166,28 @@
+         return on;
+     }
+
+-    /** Distance from the right edge: the base gap plus one 17 dp slot per extra icon. */
+-    private int pinX(float density) {
+-        return (int) ((prefs.pinOffset() + 17 * extraIcons(ctx).size()) * density);
++    /** Beside the real icons when Accessibility can see them, otherwise an estimate. */
++    private void place(float d) {
++        android.graphics.Rect icons = StatusBarService.icons;
++        if (icons == null) {
++            lp.x = (int) ((prefs.pinOffset() + 17 * extraIcons(ctx).size()) * d);
++            lp.y = (int) (prefs.pinDrop() * d);
++        } else {
++            int width = Build.VERSION.SDK_INT >= 30
++                    ? wm.getMaximumWindowMetrics().getBounds().width()
++                    : ctx.getResources().getDisplayMetrics().widthPixels;
++            // The Move buttons still shift it, relative to their defaults (80 and 2).
++            lp.x = width - icons.left + (int) ((prefs.pinOffset() - 80) * d);
++            lp.y = icons.centerY() - lp.height / 2 + (int) ((prefs.pinDrop() - 2) * d);
++        }
++    }
+
+     /** Slides the pinned readout when icons appear or disappear. */
+     void follow() {
+         if (view == null || !prefs.pin()) return;
+-        int x = pinX(ctx.getResources().getDisplayMetrics().density);
+-        if (x == lp.x) return;
+-        lp.x = x;
++        int x = lp.x, y = lp.y;
++        place(ctx.getResources().getDisplayMetrics().density);
++        if (x == lp.x && y == lp.y) return;
+         try {
+             wm.updateViewLayout(view, lp);
+         } catch (RuntimeException ignored) {
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -13,4 +13,5 @@
+     <string name="overlay_msg">To draw the speed over other apps, turn on Allow display over other apps for NetSpeed on the next screen, then come back here.</string>
+     <string name="help_title">If the icon does not show</string>
+     <string name="help_body">1. Allow notifications for NetSpeed in your phone settings.\n\n2. Android 11 and newer: turn off Hide silent notifications in status bar. On Samsung, set notification icons to show details or all.\n\n3. Phones that close background apps (Tecno, Infinix, Xiaomi, Oppo, Vivo, Samsung): allow auto-start, set battery usage to Unrestricted or Never sleeping, and lock NetSpeed in the recent apps list.\n\n4. A crowded status bar can hide the icon. The floating speed readout always stays visible.</string>
++    <string name="status_service_description">Finds the status bar icons so the speed readout can sit beside them. Keeps positions and view names only.</string>
+ </resources>
+diff --git a/app/src/main/java/com/netspeed/meter/StatusBarService.java b/app/src/main/java/com/netspeed/meter/StatusBarService.java
+--- /dev/null
++++ b/app/src/main/java/com/netspeed/meter/StatusBarService.java
+@@ -0,0 +1,79 @@
++package com.netspeed.meter;
++
++import android.accessibilityservice.AccessibilityService;
++import android.graphics.Rect;
++import android.os.Handler;
++import android.os.Looper;
++import android.view.accessibility.AccessibilityEvent;
++import android.view.accessibility.AccessibilityNodeInfo;
++import android.view.accessibility.AccessibilityWindowInfo;
++
++/** Finds the system icons in the status bar. Keeps positions and view names, never text. */
++public final class StatusBarService extends AccessibilityService {
++    static boolean connected;
++    /** Box around the icons on the right, in screen pixels; null when unknown. */
++    static Rect icons;
++    /** What the last scan found, for the diagnostics report. */
++    static String seen = "";
++
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private final Runnable scan = this::scan;
++    private boolean pending;
++
++    @Override protected void onServiceConnected() { connected = true; schedule(); }
++    @Override public void onAccessibilityEvent(AccessibilityEvent event) { schedule(); }
++    @Override public void onInterrupt() { }
++
++    @Override public void onDestroy() {
++        connected = false;
++        icons = null;
++        handler.removeCallbacks(scan);
++        super.onDestroy();
++    }
++
++    private void schedule() {
++        if (pending) return;
++        pending = true;
++        handler.postDelayed(scan, 300);
++    }
++
++    private void scan() {
++        pending = false;
++        int width = getResources().getDisplayMetrics().widthPixels;
++        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
++        int bar = id > 0 ? getResources().getDimensionPixelSize(id) : 100;
++        for (AccessibilityWindowInfo window : getWindows()) {
++            Rect bounds = new Rect();
++            window.getBoundsInScreen(bounds);
++            // Only the closed status bar; the open notification shade is much taller.
++            if (window.getType() != AccessibilityWindowInfo.TYPE_SYSTEM
++                    || bounds.top != 0 || bounds.height() > 2 * bar) continue;
++            AccessibilityNodeInfo root = window.getRoot();
++            if (root == null || !"com.android.systemui".equals(String.valueOf(root.getPackageName()))) continue;
++            Rect union = new Rect();
++            StringBuilder list = new StringBuilder();
++            collect(root, width, union, list);
++            seen = list.toString();
++            if (union.isEmpty()) continue;
++            icons = union;
++            return;
++        }
++    }
++
++    private void collect(AccessibilityNodeInfo node, int width, Rect union, StringBuilder list) {
++        if (node.getChildCount() == 0) {
++            Rect r = new Rect();
++            node.getBoundsInScreen(r);
++            if (node.isVisibleToUser() && !r.isEmpty() && r.left >= width / 2 && r.width() < width / 4) {
++                union.union(r);
++                list.append("  ").append(node.getViewIdResourceName()).append(' ')
++                        .append(r.toShortString()).append('\n');
++            }
++            return;
++        }
++        for (int i = 0; i < node.getChildCount(); i++) {
++            AccessibilityNodeInfo child = node.getChild(i);
++            if (child != null) collect(child, width, union, list);
++        }
++    }
++}
+diff --git a/app/src/main/res/xml/status_bar_service.xml b/app/src/main/res/xml/status_bar_service.xml
+--- /dev/null
++++ b/app/src/main/res/xml/status_bar_service.xml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="utf-8"?>
++<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
++    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
++    android:accessibilityFeedbackType="feedbackGeneric"
++    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagIncludeNotImportantViews|flagReportViewIds"
++    android:canRetrieveWindowContent="true"
++    android:description="@string/status_service_description"
++    android:notificationTimeout="200"
++    android:packageNames="com.android.systemui" />
