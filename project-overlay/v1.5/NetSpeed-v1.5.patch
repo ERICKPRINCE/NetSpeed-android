@@ -55,7 +55,7 @@ diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/ja
 @@ -97 +96 @@
 -            lp.y = (int) (prefs.pinDrop() * d);
 +            place(d);
-@@ -170,3 +169,11 @@
+@@ -170,3 +169,14 @@
 -    /** Distance from the right edge: the base gap plus one 17 dp slot per extra icon. */
 -    private int pinX(float density) {
 -        return (int) ((prefs.pinOffset() + 17 * extraIcons(ctx).size()) * density);
