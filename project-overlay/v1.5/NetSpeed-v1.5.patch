@@ -1,24 +1,15 @@
 diff --git a/app/build.gradle b/app/build.gradle
 --- a/app/build.gradle
 +++ b/app/build.gradle
-@@ -10,8 +10,8 @@
-         applicationId 'com.netspeed.meter'
-         minSdk 26
-         targetSdk 34
+@@ -13,2 +13,2 @@
 -        versionCode 5
 -        versionName '1.4.0'
 +        versionCode 6
 +        versionName '1.5.0'
-     }
-
-     buildTypes {
 diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 --- a/app/src/main/AndroidManifest.xml
 +++ b/app/src/main/AndroidManifest.xml
-@@ -45,5 +45,17 @@
-                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-             </intent-filter>
-         </receiver>
+@@ -47,0 +48,12 @@
 +        <service
 +            android:name=".StatusBarService"
 +            android:exported="true"
@@ -31,37 +22,20 @@ diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
 +                android:name="android.accessibilityservice"
 +                android:resource="@xml/status_bar_service" />
 +        </service>
-     </application>
- </manifest>
 diff --git a/app/src/main/java/com/netspeed/meter/Diagnostics.java b/app/src/main/java/com/netspeed/meter/Diagnostics.java
 --- a/app/src/main/java/com/netspeed/meter/Diagnostics.java
 +++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
-@@ -168,6 +168,10 @@
-         out.append("Overlay position locked: ").append(prefs.lock()).append('\n');
-         out.append("Pinned to top right: ").append(prefs.pin()).append(", offset ")
-                 .append(prefs.pinOffset()).append(" dp, down ").append(prefs.pinDrop()).append(" dp, extra icons: ").append(Overlay.extraIcons(context)).append('\n');
+@@ -170,0 +171,4 @@
 +        out.append("Icon tracking: ").append(StatusBarService.connected ? "on" : "off")
 +                .append(", icon box: ")
 +                .append(StatusBarService.icons == null ? "not found" : StatusBarService.icons.toShortString())
 +                .append('\n').append(StatusBarService.seen);
-         out.append("Start on boot: ").append(prefs.boot()).append('\n');
-         out.append("Units: ").append(prefs.bits() ? "bits/s" : "bytes/s").append('\n');
-         String[] modes = {"download", "upload", "total"};
 diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/main/java/com/netspeed/meter/MainActivity.java
 --- a/app/src/main/java/com/netspeed/meter/MainActivity.java
 +++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
-@@ -55,6 +55,7 @@
-     private TextView moveRight;
-     private TextView moveUp;
-     private TextView moveDown;
+@@ -57,0 +57,1 @@
 +    private TextView exact;
-     private Ui.Toggle boot;
-     private boolean syncing;      // true while we set switches from code
-     private boolean wantOverlay;  // waiting for the "display over other apps" permission
-@@ -175,6 +176,14 @@
-         Ui.add(ind, moveUp, 10);
-         moveDown = Ui.button(this, "Move pinned speed down", v -> drop(1));
-         Ui.add(ind, moveDown, 10);
+@@ -177,0 +178,8 @@
 +        exact = Ui.button(this, "Follow real status icons", v -> new android.app.AlertDialog.Builder(this)
 +                .setTitle("Accessibility access")
 +                .setMessage("This permission lets an app read the screen. NetSpeed uses it to find the status bar icons. Turn on NetSpeed icon tracking under Installed apps. If it is greyed out, open App info for NetSpeed, tap the three dots, then Allow restricted settings.")
@@ -70,38 +44,18 @@ diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/ma
 +                        new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
 +                .show());
 +        Ui.add(ind, exact, 10);
-         boot = Ui.toggle(this, "Start on boot", "Bring the meter back after a restart",
-                 (b, on) -> {
-                     if (syncing) return;
-@@ -249,6 +258,8 @@
-         moveRight.setVisibility(shown);
-         moveUp.setVisibility(shown);
-         moveDown.setVisibility(shown);
+@@ -251,0 +260,2 @@
 +        exact.setVisibility(shown);
 +        exact.setText(StatusBarService.connected ? "Real icon tracking: on" : "Follow real status icons");
-         boot.setActive(true);
-         syncing = false;
-         warning.setVisibility(on && notificationsBlocked() ? View.VISIBLE : View.GONE);
 diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/java/com/netspeed/meter/Overlay.java
 --- a/app/src/main/java/com/netspeed/meter/Overlay.java
 +++ b/app/src/main/java/com/netspeed/meter/Overlay.java
-@@ -90,11 +90,10 @@
-             tv.setGravity(Gravity.CENTER_VERTICAL);
-             lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-             lp.gravity = Gravity.TOP | Gravity.END;
+@@ -93 +92,0 @@
 -            lp.x = pinX(d);
-             int id = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
-             int bar = id > 0 ? ctx.getResources().getDimensionPixelSize(id) : (int) (24 * d);
-             lp.height = bar; // centred in the status bar, then nudged onto the icon row
+@@ -97 +96 @@
 -            lp.y = (int) (prefs.pinDrop() * d);
 +            place(d);
-             tint(tv);
-             lp.alpha = 0.8f; // Android 12+ blocks touches passing through more opaque overlays
-             if (Build.VERSION.SDK_INT >= 28) {
-@@ -167,17 +166,28 @@
-         return on;
-     }
-
+@@ -170,3 +169,11 @@
 -    /** Distance from the right edge: the base gap plus one 17 dp slot per extra icon. */
 -    private int pinX(float density) {
 -        return (int) ((prefs.pinOffset() + 17 * extraIcons(ctx).size()) * density);
@@ -119,29 +73,18 @@ diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/ja
 +            lp.x = width - icons.left + (int) ((prefs.pinOffset() - 80) * d);
 +            lp.y = icons.centerY() - lp.height / 2 + (int) ((prefs.pinDrop() - 2) * d);
 +        }
-+    }
-
-     /** Slides the pinned readout when icons appear or disappear. */
-     void follow() {
-         if (view == null || !prefs.pin()) return;
+@@ -178,3 +186,3 @@
 -        int x = pinX(ctx.getResources().getDisplayMetrics().density);
 -        if (x == lp.x) return;
 -        lp.x = x;
 +        int x = lp.x, y = lp.y;
 +        place(ctx.getResources().getDisplayMetrics().density);
 +        if (x == lp.x && y == lp.y) return;
-         try {
-             wm.updateViewLayout(view, lp);
-         } catch (RuntimeException ignored) {
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -13,4 +13,5 @@
-     <string name="overlay_msg">To draw the speed over other apps, turn on Allow display over other apps for NetSpeed on the next screen, then come back here.</string>
-     <string name="help_title">If the icon does not show</string>
-     <string name="help_body">1. Allow notifications for NetSpeed in your phone settings.\n\n2. Android 11 and newer: turn off Hide silent notifications in status bar. On Samsung, set notification icons to show details or all.\n\n3. Phones that close background apps (Tecno, Infinix, Xiaomi, Oppo, Vivo, Samsung): allow auto-start, set battery usage to Unrestricted or Never sleeping, and lock NetSpeed in the recent apps list.\n\n4. A crowded status bar can hide the icon. The floating speed readout always stays visible.</string>
+@@ -15,0 +15,1 @@
 +    <string name="status_service_description">Finds the status bar icons so the speed readout can sit beside them. Keeps positions and view names only.</string>
- </resources>
 diff --git a/app/src/main/java/com/netspeed/meter/StatusBarService.java b/app/src/main/java/com/netspeed/meter/StatusBarService.java
 --- /dev/null
 +++ b/app/src/main/java/com/netspeed/meter/StatusBarService.java
