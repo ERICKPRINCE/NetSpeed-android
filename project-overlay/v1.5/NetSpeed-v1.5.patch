@@ -33,9 +33,9 @@ diff --git a/app/src/main/java/com/netspeed/meter/Diagnostics.java b/app/src/mai
 diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/main/java/com/netspeed/meter/MainActivity.java
 --- a/app/src/main/java/com/netspeed/meter/MainActivity.java
 +++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
-@@ -57,0 +57,1 @@
+@@ -57,0 +58 @@
 +    private TextView exact;
-@@ -177,0 +178,8 @@
+@@ -177,0 +179,8 @@
 +        exact = Ui.button(this, "Follow real status icons", v -> new android.app.AlertDialog.Builder(this)
 +                .setTitle("Accessibility access")
 +                .setMessage("This permission lets an app read the screen. NetSpeed uses it to find the status bar icons. Turn on NetSpeed icon tracking under Installed apps. If it is greyed out, open App info for NetSpeed, tap the three dots, then Allow restricted settings.")
@@ -73,7 +73,7 @@ diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/ja
 +            lp.x = width - icons.left + (int) ((prefs.pinOffset() - 80) * d);
 +            lp.y = icons.centerY() - lp.height / 2 + (int) ((prefs.pinDrop() - 2) * d);
 +        }
-@@ -178,3 +186,3 @@
+@@ -178,3 +188,3 @@
 -        int x = pinX(ctx.getResources().getDisplayMetrics().density);
 -        if (x == lp.x) return;
 -        lp.x = x;
@@ -83,7 +83,7 @@ diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/ja
 diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
 --- a/app/src/main/res/values/strings.xml
 +++ b/app/src/main/res/values/strings.xml
-@@ -15,0 +15,1 @@
+@@ -15,0 +16 @@
 +    <string name="status_service_description">Finds the status bar icons so the speed readout can sit beside them. Keeps positions and view names only.</string>
 diff --git a/app/src/main/java/com/netspeed/meter/StatusBarService.java b/app/src/main/java/com/netspeed/meter/StatusBarService.java
 --- /dev/null
