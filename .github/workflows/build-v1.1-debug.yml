@@ -81,7 +81,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-v1.7.1-debug.apk
-          sha256sum dist/NetSpeed-v1.7.1-debug.apk | tee dist/SHA256SUMS.txt
+          (cd dist && sha256sum NetSpeed-v1.7.1-debug.apk > SHA256SUMS.txt)
           (cd extracted && zip -qr ../dist/NetSpeed-v1.7.1-Android-Source.zip NetSpeed -x 'NetSpeed/.gradle/*' 'NetSpeed/app/build/*' 'NetSpeed/app/netspeed.keystore' 'NetSpeed/**/*.orig')
           unzip -l dist/NetSpeed-v1.7.1-Android-Source.zip | grep -E 'StatusBarService.java|status_bar_service.xml|gradlew'
           ls -lh dist/
