@@ -1,16 +1,3 @@
-diff --git a/README.md b/README.md
-index dfbdcc8..ad193d7 100644
---- a/README.md
-+++ b/README.md
-@@ -10 +10 @@ NetSpeed is a lightweight Android network-speed monitor. It displays download an
--- Optional Accessibility service (off by default) that reads System UI status-bar view positions and view IDs so the pinned pill can follow the real icon area. It does not collect screen text or send screen content anywhere; access must be enabled manually in Android Settings.
-+- Optional Accessibility service (off by default) that reads status bar icon positions so the pinned pill can follow them. On Android 11+, optional colour matching samples status-bar pixels from a temporary in-memory screenshot.
-@@ -34 +34 @@ The previous repository contained a release keystore and its password. That key
--Open NetSpeed and tap Diagnostics & export. The report includes app/build information, device and Android version, permission and battery status, active network transport, traffic-counter support, counted interfaces, recent speed readings, meter settings, today's measured totals, recent app events, and (when enabled) status-bar icon tracking state and view bounds. The report is generated locally and is only shared or copied after the user taps the relevant action.
-+Open NetSpeed and tap Diagnostics & export. The report includes app/build information, device and Android version, permission and battery status, active network transport, traffic-counter support, counted interfaces, recent speed readings, meter settings, today's measured totals, and a short local event history. It is generated locally and is only shared or copied after the user taps the relevant action. It intentionally omits network addresses and Wi-Fi names. The report includes the status-bar tracking state, icon bounds, clock size, full-screen state, icon-colour result, and screenshot error code.
-@@ -42 +42 @@ The previous repository contained a release keystore and its password. That key
--- The Accessibility Service is optional and disabled until explicitly enabled by the user in Android Accessibility settings. It is restricted to com.android.systemui windows and records visible view identifiers and position bounds, not labels or screen text.
-+- The optional Accessibility service is off by default and must be enabled by the user. When colour matching is enabled, Android provides a temporary screenshot; NetSpeed samples only the status-bar area in memory, releases the bitmap, and does not save or transmit the image. The app does not request INTERNET permission.
 diff --git a/app/build.gradle b/app/build.gradle
 index 4cd92d5..769f866 100644
 --- a/app/build.gradle
