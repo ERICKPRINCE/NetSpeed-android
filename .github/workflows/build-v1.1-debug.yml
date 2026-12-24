@@ -1,4 +1,4 @@
-name: Build NetSpeed v1.5 debug APK
+name: Build NetSpeed v1.7.1 debug APK
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
         uses: android-actions/setup-android@v4
       - name: Install Android platform and build tools
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Recreate project with v1.5 updates
+      - name: Recreate project with v1.7.1 updates
         run: |
           set -euo pipefail
           unzip -q NetSpeed-android-project.zip -d extracted
@@ -51,11 +51,12 @@ jobs:
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.2/NetSpeed-v1.2.patch
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.4/NetSpeed-v1.4.patch
           patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.5/NetSpeed-v1.5.patch
+          patch --batch -p1 -d extracted/NetSpeed < project-overlay/v1.7.1/NetSpeed-v1.7.1.patch
           find extracted/NetSpeed -type f -name '*.orig' -delete
           mkdir -p extracted/NetSpeed/.github/workflows
           cp project-overlay/v1.1/android.yml extracted/NetSpeed/.github/workflows/android.yml
           cp project-overlay/v1.1/build-apk.yml extracted/NetSpeed/.github/workflows/build-apk.yml
-          cp project-overlay/v1.5/README.md extracted/NetSpeed/README.md
+          cp project-overlay/v1.7.1/README.md extracted/NetSpeed/README.md
           python3 - <<'PY'
           from pathlib import Path
           p = Path("extracted/NetSpeed/.github/workflows/android.yml")
@@ -64,10 +65,13 @@ jobs:
               p.write_text(s[len("\\" + chr(10)):], encoding="utf-8")
           PY
           chmod +x extracted/NetSpeed/gradlew
-          grep -q "versionName '1.5.0'" extracted/NetSpeed/app/build.gradle
+          grep -q "versionCode 10" extracted/NetSpeed/app/build.gradle
+          grep -q "versionName '1.7.1'" extracted/NetSpeed/app/build.gradle
           test -f extracted/NetSpeed/app/src/main/java/com/netspeed/meter/StatusBarService.java
           test -f extracted/NetSpeed/app/src/main/res/xml/status_bar_service.xml
           grep -q 'android:name=".StatusBarService"' extracted/NetSpeed/app/src/main/AndroidManifest.xml
+          grep -q 'Match icon colour' extracted/NetSpeed/app/src/main/java/com/netspeed/meter/MainActivity.java
+          grep -q 'android:canTakeScreenshot="true"' extracted/NetSpeed/app/src/main/res/xml/status_bar_service.xml
           ! grep -qE 'netspeed[.]keystore|storePassword|keyPassword' extracted/NetSpeed/app/build.gradle
       - name: Build debug APK
         working-directory: extracted/NetSpeed
@@ -76,15 +80,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-v1.5-debug.apk
-          sha256sum dist/NetSpeed-v1.5-debug.apk | tee dist/SHA256SUMS.txt
-          (cd extracted && zip -qr ../dist/NetSpeed-v1.5-Android-Source.zip NetSpeed -x 'NetSpeed/.gradle/*' 'NetSpeed/app/build/*' 'NetSpeed/app/netspeed.keystore' 'NetSpeed/**/*.orig')
-          unzip -l dist/NetSpeed-v1.5-Android-Source.zip | grep -E 'StatusBarService.java|status_bar_service.xml|gradlew'
+          cp extracted/NetSpeed/app/build/outputs/apk/debug/app-debug.apk dist/NetSpeed-v1.7.1-debug.apk
+          sha256sum dist/NetSpeed-v1.7.1-debug.apk | tee dist/SHA256SUMS.txt
+          (cd extracted && zip -qr ../dist/NetSpeed-v1.7.1-Android-Source.zip NetSpeed -x 'NetSpeed/.gradle/*' 'NetSpeed/app/build/*' 'NetSpeed/app/netspeed.keystore' 'NetSpeed/**/*.orig')
+          unzip -l dist/NetSpeed-v1.7.1-Android-Source.zip | grep -E 'StatusBarService.java|status_bar_service.xml|gradlew'
           ls -lh dist/
       - name: Upload APK and source
         uses: actions/upload-artifact@v4
         with:
-          name: NetSpeed-v1.5-debug-and-source
+          name: NetSpeed-v1.7.1-debug-and-source
           path: dist/
           if-no-files-found: error
           retention-days: 14

@@ -1,0 +1,308 @@
+diff --git a/README.md b/README.md
+index dfbdcc8..ad193d7 100644
+--- a/README.md
++++ b/README.md
+@@ -10 +10 @@ NetSpeed is a lightweight Android network-speed monitor. It displays download an
+-- Optional Accessibility service (off by default) that reads System UI status-bar view positions and view IDs so the pinned pill can follow the real icon area. It does not collect screen text or send screen content anywhere; access must be enabled manually in Android Settings.
++- Optional Accessibility service (off by default) that reads status bar icon positions so the pinned pill can follow them. On Android 11+, optional colour matching samples status-bar pixels from a temporary in-memory screenshot.
+@@ -34 +34 @@ The previous repository contained a release keystore and its password. That key
+-Open NetSpeed and tap Diagnostics & export. The report includes app/build information, device and Android version, permission and battery status, active network transport, traffic-counter support, counted interfaces, recent speed readings, meter settings, today's measured totals, recent app events, and (when enabled) status-bar icon tracking state and view bounds. The report is generated locally and is only shared or copied after the user taps the relevant action.
++Open NetSpeed and tap Diagnostics & export. The report includes app/build information, device and Android version, permission and battery status, active network transport, traffic-counter support, counted interfaces, recent speed readings, meter settings, today's measured totals, and a short local event history. It is generated locally and is only shared or copied after the user taps the relevant action. It intentionally omits network addresses and Wi-Fi names. The report includes the status-bar tracking state, icon bounds, clock size, full-screen state, icon-colour result, and screenshot error code.
+@@ -42 +42 @@ The previous repository contained a release keystore and its password. That key
+-- The Accessibility Service is optional and disabled until explicitly enabled by the user in Android Accessibility settings. It is restricted to com.android.systemui windows and records visible view identifiers and position bounds, not labels or screen text.
++- The optional Accessibility service is off by default and must be enabled by the user. When colour matching is enabled, Android provides a temporary screenshot; NetSpeed samples only the status-bar area in memory, releases the bitmap, and does not save or transmit the image. The app does not request INTERNET permission.
+diff --git a/app/build.gradle b/app/build.gradle
+index 4cd92d5..769f866 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -13,2 +13,2 @@ android {
+-        versionCode 6
+-        versionName '1.5.0'
++        versionCode 10
++        versionName '1.7.1'
+diff --git a/app/src/main/java/com/netspeed/meter/Diagnostics.java b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+index 2f95356..f44a049 100644
+--- a/app/src/main/java/com/netspeed/meter/Diagnostics.java
++++ b/app/src/main/java/com/netspeed/meter/Diagnostics.java
+@@ -170 +170 @@ final class Diagnostics {
+-                .append(prefs.pinOffset()).append(" dp, down ").append(prefs.pinDrop()).append(" dp, extra icons: ").append(Overlay.extraIcons(context)).append('\n');
++                .append(prefs.pinOffset()).append(" dp, down ").append(prefs.pinDrop()).append(" dp, text ").append(prefs.pinText()).append(" dp, extra icons: ").append(Overlay.extraIcons(context)).append('\n');
+@@ -173,0 +174,4 @@ final class Diagnostics {
++                .append(", clock px: ").append(StatusBarService.clockPx)
++                .append(", bar hidden: ").append(StatusBarService.hidden)
++                .append(", light icons: ").append(StatusBarService.lightIcons)
++                .append(", shot error: ").append(StatusBarService.shotError)
+diff --git a/app/src/main/java/com/netspeed/meter/MainActivity.java b/app/src/main/java/com/netspeed/meter/MainActivity.java
+index 593c950..3fc8622 100644
+--- a/app/src/main/java/com/netspeed/meter/MainActivity.java
++++ b/app/src/main/java/com/netspeed/meter/MainActivity.java
+@@ -53,0 +54 @@ public class MainActivity extends Activity {
++    private Ui.Toggle match;
+@@ -58,0 +60,2 @@ public class MainActivity extends Activity {
++    private TextView smaller;
++    private TextView larger;
+@@ -170,0 +174,7 @@ public class MainActivity extends Activity {
++        match = Ui.toggle(this, "Match icon colour", "Checks the status bar with screenshots that are not saved",
++                (b, on) -> {
++                    if (syncing) return;
++                    prefs.setMatchColor(on);
++                    pokeService();
++                });
++        Ui.add(ind, match.row, 14);
+@@ -178,0 +189,4 @@ public class MainActivity extends Activity {
++        smaller = Ui.button(this, "Smaller pinned text", v -> resize(-0.5f));
++        Ui.add(ind, smaller, 10);
++        larger = Ui.button(this, "Larger pinned text", v -> resize(0.5f));
++        Ui.add(ind, larger, 10);
+@@ -261,0 +276,5 @@ public class MainActivity extends Activity {
++        smaller.setVisibility(shown);
++        larger.setVisibility(shown);
++        match.row.setVisibility(shown);
++        match.sw.setChecked(prefs.matchColor());
++        match.setActive(StatusBarService.connected);
+@@ -353,0 +373,5 @@ public class MainActivity extends Activity {
++    }
++
++    private void resize(float dp) {
++        prefs.setPinText(Math.max(9f, Math.min(18f, prefs.pinText() + dp)));
++        pokeService();
+diff --git a/app/src/main/java/com/netspeed/meter/Overlay.java b/app/src/main/java/com/netspeed/meter/Overlay.java
+index 1663ee6..35f8c2f 100644
+--- a/app/src/main/java/com/netspeed/meter/Overlay.java
++++ b/app/src/main/java/com/netspeed/meter/Overlay.java
+@@ -87,2 +87,4 @@ final class Overlay {
+-            tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+-            tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
++            size(tv);
++            // Built on the default face, so it follows the font chosen in device settings.
++            tv.setTypeface(Build.VERSION.SDK_INT >= 28
++                    ? Typeface.create(Typeface.DEFAULT, 500, false) : Typeface.DEFAULT);
+@@ -97,0 +100 @@ final class Overlay {
++            if (StatusBarService.hidden) tv.setVisibility(View.INVISIBLE); // full screen
+@@ -184,0 +188,7 @@ final class Overlay {
++    /** Matches the status bar clock if known, else the device font size; buttons scale it. */
++    private void size(TextView tv) {
++        float clock = StatusBarService.clockPx;
++        if (clock > 0) tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, clock * prefs.pinText() / 14f);
++        else tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.pinText());
++    }
++
+@@ -187,0 +198,6 @@ final class Overlay {
++        boolean hide = StatusBarService.hidden;
++        view.setVisibility(hide ? View.INVISIBLE : View.VISIBLE);
++        if (hide) return;
++        size(view);
++        if (StatusBarService.self != null) StatusBarService.self.matchColour(2000);
++        tint(view);
+@@ -207 +223,4 @@ final class Overlay {
+-        if (Build.VERSION.SDK_INT >= 31) {
++        Boolean light = StatusBarService.lightIcons;
++        if (light != null) {
++            dark = !light; // copy what the system icons are doing
++        } else if (Build.VERSION.SDK_INT >= 31) {
+@@ -213,3 +232,4 @@ final class Overlay {
+-        // A soft halo in the opposite colour keeps it readable over other apps.
+-        tv.setShadowLayer(2 * ctx.getResources().getDisplayMetrics().density, 0, 0,
+-                dark ? 0xB3FFFFFF : 0x99000000);
++        // A halo in the opposite colour; stronger when the colour is only a guess.
++        int halo = light != null ? 0x66000000 : 0xCC000000;
++        tv.setShadowLayer((light != null ? 1 : 3) * ctx.getResources().getDisplayMetrics().density,
++                0, 0, dark ? halo | 0x00FFFFFF : halo);
+diff --git a/app/src/main/java/com/netspeed/meter/Prefs.java b/app/src/main/java/com/netspeed/meter/Prefs.java
+index d7fd23c..c0a339a 100644
+--- a/app/src/main/java/com/netspeed/meter/Prefs.java
++++ b/app/src/main/java/com/netspeed/meter/Prefs.java
+@@ -33,0 +34,4 @@ final class Prefs {
++    boolean matchColor() { return sp.getBoolean("match", false); }
++    void setMatchColor(boolean v) { sp.edit().putBoolean("match", v).apply(); }
++    float pinText() { return sp.getFloat("pintext", 12f); }
++    void setPinText(float v) { sp.edit().putFloat("pintext", v).apply(); }
+diff --git a/app/src/main/java/com/netspeed/meter/SpeedService.java b/app/src/main/java/com/netspeed/meter/SpeedService.java
+index d922b9d..d816e52 100644
+--- a/app/src/main/java/com/netspeed/meter/SpeedService.java
++++ b/app/src/main/java/com/netspeed/meter/SpeedService.java
+@@ -106,0 +107 @@ public class SpeedService extends Service {
++        StatusBarService.onChange = () -> overlay.follow();
+@@ -159,0 +161 @@ public class SpeedService extends Service {
++        StatusBarService.onChange = null;
+@@ -183,0 +186,6 @@ public class SpeedService extends Service {
++    @Override
++    public void onConfigurationChanged(android.content.res.Configuration config) {
++        super.onConfigurationChanged(config);
++        if (running) syncOverlay(); // font size or theme changed
++    }
++
+diff --git a/app/src/main/java/com/netspeed/meter/StatusBarService.java b/app/src/main/java/com/netspeed/meter/StatusBarService.java
+index fb876e0..6d47d3a 100644
+--- a/app/src/main/java/com/netspeed/meter/StatusBarService.java
++++ b/app/src/main/java/com/netspeed/meter/StatusBarService.java
+@@ -4,0 +5,8 @@ import android.graphics.Rect;
++import android.graphics.Bitmap;
++import android.graphics.Color;
++import android.hardware.HardwareBuffer;
++import android.os.SystemClock;
++import android.view.Display;
++import java.util.Arrays;
++import android.os.Build;
++import android.os.Bundle;
+@@ -17,0 +26,11 @@ public final class StatusBarService extends AccessibilityService {
++    /** True when no system icons are on screen, as in full screen. */
++    static boolean hidden;
++    /** Text size of the status bar clock in pixels; 0 when unknown. */
++    static float clockPx;
++    static Runnable onChange;
++    static StatusBarService self;
++    /** Whether the system is drawing light icons; null when unknown or not wanted. */
++    static Boolean lightIcons;
++    static int shotError;
++    private long lastShot;
++    private long lastSwitch;
+@@ -20,0 +40 @@ public final class StatusBarService extends AccessibilityService {
++    private final Runnable settle = this::scan;
+@@ -23,2 +43,10 @@ public final class StatusBarService extends AccessibilityService {
+-    @Override protected void onServiceConnected() { connected = true; schedule(); }
+-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { schedule(); }
++    @Override protected void onServiceConnected() { connected = true; self = this; schedule(); }
++    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
++        // Window changes from any app can hide the status bar; other apps' content is ignored.
++        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
++                && !"com.android.systemui".equals(String.valueOf(event.getPackageName()))) return;
++        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
++            lastSwitch = SystemClock.uptimeMillis();
++        }
++        schedule();
++    }
+@@ -28,0 +57,2 @@ public final class StatusBarService extends AccessibilityService {
++        self = null;
++        lightIcons = null;
+@@ -30 +60,2 @@ public final class StatusBarService extends AccessibilityService {
+-        handler.removeCallbacks(scan);
++        hidden = false;
++        handler.removeCallbacksAndMessages(null);
+@@ -34,0 +66,2 @@ public final class StatusBarService extends AccessibilityService {
++        handler.removeCallbacks(settle);
++        handler.postDelayed(settle, 450); // icons may still be sliding
+@@ -37 +70 @@ public final class StatusBarService extends AccessibilityService {
+-        handler.postDelayed(scan, 300);
++        handler.postDelayed(scan, 80);
+@@ -44,0 +78,5 @@ public final class StatusBarService extends AccessibilityService {
++        // Never let a previous screen's icon bounds or clock size survive a failed scan.
++        icons = null;
++        clockPx = 0;
++        seen = "";
++        boolean found = false;
+@@ -58,0 +97,13 @@ public final class StatusBarService extends AccessibilityService {
++            found = true;
++            break;
++        }
++        hidden = !found;
++        // Quick after an app switch, sparing otherwise to save battery.
++        matchColour(SystemClock.uptimeMillis() - lastSwitch < 1000 ? 350 : 2000);
++        if (onChange != null) onChange.run();
++    }
++
++    /** Copies the system icons' colour from the screen, at most once per gap (ms). */
++    void matchColour(long gap) {
++        if (Build.VERSION.SDK_INT < 30 || !new Prefs(this).matchColor()) {
++            lightIcons = null;
+@@ -60,0 +112,78 @@ public final class StatusBarService extends AccessibilityService {
++        long now = SystemClock.uptimeMillis();
++        if (icons == null || hidden || now - lastShot < gap) return;
++        lastShot = now;
++        takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
++            @Override public void onSuccess(ScreenshotResult result) {
++                HardwareBuffer buffer = null;
++                Bitmap hardware = null;
++                Bitmap copy = null;
++                try {
++                    buffer = result.getHardwareBuffer();
++                    if (buffer == null) {
++                        shotError = -1;
++                        return;
++                    }
++                    hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
++                    copy = hardware == null ? null : hardware.copy(Bitmap.Config.ARGB_8888, false);
++                    if (copy == null || icons == null || hidden) {
++                        shotError = -1;
++                        return;
++                    }
++                    // Snapshot the bounds so a concurrent accessibility scan cannot mutate them.
++                    lightIcons = areLight(copy, new Rect(icons));
++                    shotError = 0;
++                } catch (RuntimeException error) {
++                    // Screenshot failures must not take down the accessibility service.
++                    shotError = -1;
++                } finally {
++                    if (copy != null && !copy.isRecycled()) copy.recycle();
++                    if (hardware != null && !hardware.isRecycled()) hardware.recycle();
++                    if (buffer != null) buffer.close();
++                }
++                if (onChange != null) onChange.run();
++            }
++
++            @Override public void onFailure(int error) { shotError = error; }
++        });
++    }
++
++    /** Compares the icons with the status bar just above and below them. */
++    private static boolean areLight(Bitmap screen, Rect box) {
++        Rect r = new Rect(box);
++        if (!r.intersect(0, 0, screen.getWidth(), screen.getHeight())) return true;
++        int w = r.width();
++        int[] icons = luma(screen, r.left, r.top, w, r.height());
++        // The background is sampled outside the box, so a large solid icon can't pass for it.
++        int top = Math.max(0, r.top - 6);
++        int low = Math.min(screen.getHeight(), r.bottom + 2);
++        int[] above = luma(screen, r.left, top, w, Math.max(0, r.top - 2 - top));
++        int[] below = luma(screen, r.left, low, w, Math.min(4, screen.getHeight() - low));
++        int[] around = Arrays.copyOf(above, above.length + below.length);
++        System.arraycopy(below, 0, around, above.length, below.length);
++        if (around.length == 0) around = icons.clone();
++        Arrays.sort(around);
++        int background = around[around.length / 2];
++        int lighter = 0, darker = 0;
++        for (int v : icons) {
++            if (v > background + 60) lighter++;
++            else if (v < background - 60) darker++;
++        }
++        if (lighter + darker < icons.length / 50) return background < 140;
++        return lighter >= darker;
++    }
++
++    /** Brightness (0 to 255) of each pixel in an area of the screen. */
++    private static int[] luma(Bitmap screen, int left, int top, int width, int height) {
++        int[] p = new int[width * height];
++        if (p.length > 0) screen.getPixels(p, 0, width, left, top, width, height);
++        for (int i = 0; i < p.length; i++) {
++            p[i] = (Color.red(p[i]) * 299 + Color.green(p[i]) * 587 + Color.blue(p[i]) * 114) / 1000;
++        }
++        return p;
++    }
++
++    private static float textSize(AccessibilityNodeInfo node) {
++        if (Build.VERSION.SDK_INT < 30 || !node.refreshWithExtraData(
++                AccessibilityNodeInfo.EXTRA_DATA_RENDERING_INFO_KEY, new Bundle())) return 0;
++        AccessibilityNodeInfo.ExtraRenderingInfo info = node.getExtraRenderingInfo();
++        return info == null ? 0 : info.getTextSizeInPx();
+@@ -71,0 +201,4 @@ public final class StatusBarService extends AccessibilityService {
++            if (r.left < width / 4 && node.isVisibleToUser()) {
++                float size = textSize(node); // the clock; icons report none
++                if (size > 0) clockPx = size;
++            }
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index b66332a..1a46281 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -16 +16 @@
+-    <string name="status_service_description">Finds the status bar icons so the speed readout can sit beside them. Keeps positions and view names only.</string>
++    <string name="status_service_description">Finds the status bar icons so the speed readout can sit beside them, and notices window changes to hide it in full screen. Keeps positions and view names only. With colour matching on, also reads status bar pixels from screenshots that are not saved.</string>
+diff --git a/app/src/main/res/xml/status_bar_service.xml b/app/src/main/res/xml/status_bar_service.xml
+index 23d7372..9e1c7e4 100644
+--- a/app/src/main/res/xml/status_bar_service.xml
++++ b/app/src/main/res/xml/status_bar_service.xml
+@@ -6,0 +7 @@
++    android:canTakeScreenshot="true"
+@@ -8,2 +9 @@
+-    android:notificationTimeout="200"
+-    android:packageNames="com.android.systemui" />
++    android:notificationTimeout="50" />

@@ -1,31 +1,27 @@
 # NetSpeed Android
 
-NetSpeed is a lightweight Android network-speed monitor. The project is maintained directly on the main branch.
+NetSpeed is a lightweight Android network-speed monitor. The project is maintained directly on the **main** branch.
 
 ## Current version
 
-Version 1.5.0 (version code 6).
+**1.7.1** (version code 10), based on the v1.5.0 main-branch baseline.
 
-## Features
+## What's new in 1.7.1
 
-- Live download and upload speed in the foreground notification.
-- Optional floating speed indicator with top-right pinned mode.
-- Real status-bar icon position tracking through an optional, user-enabled Accessibility Service.
-- Horizontal and vertical position adjustment for the pinned indicator.
-- Wallpaper-aware pinned text colour and spacing compensation for selected system icons.
-- 60-second speed graph, daily traffic totals, and local diagnostics export.
-- No INTERNET permission and no third-party libraries.
+- Optional status-bar icon-colour matching using Android's screenshot API on Android 11+.
+- The pinned speed indicator hides when the status bar is hidden (for example, full-screen apps).
+- Text size can follow the status-bar clock and be adjusted with smaller/larger controls.
+- Diagnostics now report clock size, full-screen state, icon-colour state, and screenshot errors.
+- Existing floating indicator, live speed readout, traffic totals, graph, and diagnostics export are retained.
 
 ## Build
 
-The main-branch GitHub Actions workflow builds a debug APK with JDK 17 and Android SDK Platform 35. The artifact contains the debug APK, checksum, and complete Android Studio source.
-
-For local builds, extract the complete source artifact and run: ./gradlew assembleDebug
+The main-branch GitHub Actions workflow builds a debug APK with JDK 17 and Android SDK Platform 35. It uploads the APK, SHA-256 checksum, and complete Android Studio source as one artifact.
 
 ## Accessibility and privacy
 
-The optional Accessibility Service is off by default and must be enabled manually in Android Settings. It inspects only System UI status-bar window structure to locate icon bounds and view identifiers. It does not collect screen text and does not transmit screen content.
+The optional Accessibility Service is off by default and requires the user's manual approval in Android Settings. Colour matching is a separate opt-in setting and requires Android 11 or later. When enabled, Android supplies a temporary screenshot; NetSpeed samples pixels in the status-bar area in memory and releases the bitmap. The image is not saved or transmitted. The app does not request INTERNET permission.
 
 ## Signing safety
 
-The old release signing key was exposed in an earlier public source archive and must not be reused. Current debug builds use Android's standard debug signing. Create a new private release key before preparing a distributable release, and keep it outside source control.
+The release keystore in the original source archive was exposed and must not be reused. Debug builds use Android's standard debug signing. Generate a new private release key before preparing a distributable release and keep it outside source control.
