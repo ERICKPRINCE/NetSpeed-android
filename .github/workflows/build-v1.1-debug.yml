@@ -55,6 +55,7 @@ jobs:
           mkdir -p extracted/NetSpeed/.github/workflows
           cp project-overlay/v1.1/android.yml extracted/NetSpeed/.github/workflows/android.yml
           cp project-overlay/v1.1/build-apk.yml extracted/NetSpeed/.github/workflows/build-apk.yml
+          cp project-overlay/v1.7.1/README.md extracted/NetSpeed/README.md
           gzip -dc project-overlay/v1.8.1/NetSpeed-v1.8.1.patch.gz | patch --batch -p1 -d extracted/NetSpeed
           find extracted/NetSpeed -type f -name '*.orig' -delete
           chmod +x extracted/NetSpeed/gradlew
